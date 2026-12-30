@@ -2,7 +2,53 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitiesList = document.getElementById("activities-list");
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
+  const signupContainer = document.getElementById("signup-container");
   const messageDiv = document.getElementById("message");
+  const authButton = document.getElementById("auth-button");
+  const authButtonLabel = document.getElementById("auth-button-label");
+  const loginModal = document.getElementById("login-modal");
+  const loginForm = document.getElementById("login-form");
+  const loginMessage = document.getElementById("login-message");
+  const closeLogin = document.getElementById("close-login");
+
+  let authenticated = false;
+  let authToken = localStorage.getItem("teacherToken");
+
+  function authHeaders() {
+    return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  }
+
+  async function checkAuth() {
+    if (!authToken) {
+      setAuthenticated(false);
+      return;
+    }
+
+    try {
+      const response = await fetch("/auth/status", {
+        headers: authHeaders(),
+      });
+      const result = await response.json();
+      setAuthenticated(response.ok && result.authenticated);
+    } catch (error) {
+      setAuthenticated(false);
+    }
+  }
+
+  function setAuthenticated(value) {
+    authenticated = value;
+    signupContainer.classList.toggle("hidden", !authenticated);
+    authButtonLabel.textContent = authenticated ? "Logout" : "Teacher Login";
+    authButton.setAttribute(
+      "aria-label",
+      authenticated ? "Teacher logout" : "Teacher login"
+    );
+
+    if (!authenticated) {
+      localStorage.removeItem("teacherToken");
+      authToken = null;
+    }
+  }
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -12,6 +58,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Clear loading message
       activitiesList.innerHTML = "";
+      activitySelect.innerHTML =
+        '<option value="">-- Select an activity --</option>';
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
@@ -30,7 +78,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${email}</span>${
+                        authenticated
+                          ? `<button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button>`
+                          : ""
+                      }</li>`
                   )
                   .join("")}
               </ul>
@@ -80,6 +132,7 @@ document.addEventListener("DOMContentLoaded", () => {
         )}/unregister?email=${encodeURIComponent(email)}`,
         {
           method: "DELETE",
+          headers: authHeaders(),
         }
       );
 
@@ -124,6 +177,7 @@ document.addEventListener("DOMContentLoaded", () => {
         )}/signup?email=${encodeURIComponent(email)}`,
         {
           method: "POST",
+          headers: authHeaders(),
         }
       );
 
@@ -155,6 +209,67 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  authButton.addEventListener("click", async () => {
+    if (authenticated) {
+      try {
+        await fetch("/logout", {
+          method: "POST",
+          headers: authHeaders(),
+        });
+      } finally {
+        setAuthenticated(false);
+        fetchActivities();
+      }
+      return;
+    }
+
+    loginMessage.classList.add("hidden");
+    loginModal.classList.remove("hidden");
+  });
+
+  closeLogin.addEventListener("click", () => {
+    loginModal.classList.add("hidden");
+  });
+
+  loginModal.addEventListener("click", (event) => {
+    if (event.target === loginModal) {
+      loginModal.classList.add("hidden");
+    }
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        loginMessage.textContent = result.detail || "Login failed";
+        loginMessage.className = "message error";
+        loginMessage.classList.remove("hidden");
+        return;
+      }
+
+      authToken = result.token;
+      localStorage.setItem("teacherToken", authToken);
+      setAuthenticated(true);
+      loginModal.classList.add("hidden");
+      loginForm.reset();
+      fetchActivities();
+    } catch (error) {
+      loginMessage.textContent = "Unable to log in. Please try again.";
+      loginMessage.className = "message error";
+      loginMessage.classList.remove("hidden");
+    }
+  });
+
   // Initialize app
-  fetchActivities();
+  checkAuth().then(fetchActivities);
 });
